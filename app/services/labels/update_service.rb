@@ -2,6 +2,8 @@ class Labels::UpdateService
   pattr_initialize [:new_label_title!, :old_label_title!, :account_id!]
 
   def perform
+    Labels::RenameReferencesService.new(account: account, old_title: old_label_title, new_title: new_label_title).perform
+
     tagged_conversations.find_in_batches do |conversation_batch|
       conversation_batch.each do |conversation|
         conversation.label_list.remove(old_label_title)
