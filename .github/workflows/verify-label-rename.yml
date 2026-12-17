@@ -1,0 +1,30 @@
+name: Verify label rename
+on: [push]
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: github.repository == 'vjymisal0/chatwoot' && github.ref == 'refs/heads/verify/17113-label-rename'
+    runs-on: ubuntu-24.04
+    env:
+      RAILS_ENV: test
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libvips42t64
+      - run: bundle exec rails db:create db:schema:load
+      - run: bundle exec rspec spec/services/labels/ spec/jobs/labels/
+      - if: always()
+        run: bundle exec rubocop app/services/labels/ spec/services/labels/rename_references_spec.rb
