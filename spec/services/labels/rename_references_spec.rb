@@ -11,14 +11,17 @@ describe Labels::UpdateService do
   end
 
   it 'runs a saved automation with the renamed label' do
-    rule = create(:automation_rule, account: account, actions: [add_label], conditions: [label_condition])
+    rule = create(:automation_rule, account: account, event_name: 'message_created', execution_delay: 60,
+                                    actions: [add_label], conditions: [label_condition])
     conversation = create(:conversation, account: account)
+    pending = create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule)
 
     rename_label
     AutomationRules::ActionService.new(rule.reload, account, conversation).perform
 
     expect(conversation.reload.label_list).to contain_exactly('vip-customer', 'support')
     expect(rule.conditions.first['values']).to eq(%w[vip-customer support])
+    expect(rule.pending_executions).to include(pending)
   end
 
   it 'updates label actions in macros and preserves other parameters and accounts' do
