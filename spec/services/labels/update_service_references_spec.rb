@@ -39,6 +39,7 @@ describe Labels::UpdateService do
   it 'updates only label conditions in a saved conversation folder' do
     content = label_condition.merge('attribute_key' => 'content', 'values' => ['vip'])
     folder = create(:custom_filter, account: account, query: { payload: [label_condition, content] })
+    stub_const('Limits::MAX_CUSTOM_FILTERS_PER_USER', 1)
 
     rename_label
 

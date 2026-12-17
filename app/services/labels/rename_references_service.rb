@@ -4,19 +4,40 @@ class Labels::RenameReferencesService
   LABEL_ACTIONS = %w[add_label remove_label].freeze
 
   def perform
-    rules = account.automation_rules
-    update_records(with_label_actions(rules).or(rules.where('conditions @> ?', label_condition.to_json))) do |rule|
-      rename_actions(rule.actions)
-      rename_conditions(rule.conditions)
-    end
-
-    update_records(with_label_actions(account.macros)) { |macro| rename_actions(macro.actions) }
-
-    folders = account.custom_filters.where('query @> ?', { payload: label_condition }.to_json)
-    update_records(folders) { |folder| rename_conditions(folder.query['payload']) }
+    update_rules
+    update_macros
+    update_folders
   end
 
   private
+
+  def update_rules
+    rules = account.automation_rules
+    with_locked_records(with_label_actions(rules).or(rules.where('conditions @> ?', label_condition.to_json))) do |rule|
+      rename_actions(rule.actions)
+      rename_conditions(rule.conditions)
+      next unless rule.changed?
+
+      # Editing a rule discards its pending executions. A label rename preserves their meaning.
+      rule.update_columns(actions: rule.actions, conditions: rule.conditions, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+    end
+  end
+
+  def update_macros
+    with_locked_records(with_label_actions(account.macros)) do |macro|
+      rename_actions(macro.actions)
+      macro.save! if macro.changed?
+    end
+  end
+
+  def update_folders
+    folders = account.custom_filters.where('query @> ?', { payload: label_condition }.to_json)
+    with_locked_records(folders) do |folder|
+      rename_conditions(folder.query['payload'])
+      # Run unread-count cache callbacks even when the owner is at the folder creation limit.
+      folder.save!(validate: false) if folder.changed?
+    end
+  end
 
   def label_condition
     [{ attribute_key: 'labels', values: [old_title] }]
@@ -27,22 +48,9 @@ class Labels::RenameReferencesService
     scope.where('actions @> ? OR actions @> ?', add, remove)
   end
 
-  def update_records(scope)
+  def with_locked_records(scope)
     scope.find_each do |record|
-      record.with_lock do
-        yield record
-        persist_reference_changes(record) if record.changed?
-      end
-    end
-  end
-
-  def persist_reference_changes(record)
-    if record.is_a?(AutomationRule)
-      # Editing a rule discards its pending executions. A label rename preserves their meaning.
-      record.update_columns(actions: record.actions, conditions: record.conditions, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
-    else
-      # Run folder cache callbacks even when an existing folder is at its owner's creation limit.
-      record.save!(validate: false)
+      record.with_lock { yield record }
     end
   end
 
