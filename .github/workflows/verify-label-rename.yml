@@ -28,3 +28,18 @@ jobs:
       - run: bundle exec rspec spec/services/labels/ spec/jobs/labels/ spec/services/automation_rules/action_service_spec.rb spec/listeners/automation_rule_listener_labels_spec.rb spec/models/custom_filter_spec.rb
       - if: always()
         run: bundle exec rubocop app/services/labels/ spec/services/labels/update_service_references_spec.rb
+      - name: Inspect account-scoped reference lookups
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres <<'SQL'
+          CREATE TEMP TABLE sample AS
+          SELECT n AS id, 1 + (n % 1000) AS account_id,
+                 jsonb_build_array(jsonb_build_object('action_name','add_label','action_params',jsonb_build_array('label-' || (n % 41)))) AS actions,
+                 jsonb_build_array(jsonb_build_object('attribute_key','labels','values',jsonb_build_array('label-' || (n % 37)))) AS conditions
+          FROM generate_series(1,100000) n;
+          ALTER TABLE sample ADD COLUMN query jsonb;
+          UPDATE sample SET query = jsonb_build_object('payload',conditions);
+          CREATE INDEX sample_account_idx ON sample(account_id);
+          ANALYZE sample;
+          EXPLAIN (ANALYZE,BUFFERS) SELECT id FROM sample WHERE account_id=17 AND (actions @> '[{"action_name":"add_label","action_params":["label-7"]}]' OR actions @> '[{"action_name":"remove_label","action_params":["label-7"]}]' OR conditions @> '[{"attribute_key":"labels","values":["label-7"]}]') ORDER BY id LIMIT 1000;
+          EXPLAIN (ANALYZE,BUFFERS) SELECT id FROM sample WHERE account_id=17 AND query @> '{"payload":[{"attribute_key":"labels","values":["label-7"]}]}' ORDER BY id LIMIT 1000;
+          SQL
